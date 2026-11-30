@@ -51,22 +51,35 @@ MANAGED = set(FUND.values()) | {s.CASH_ETF}
 
 # ---------------------------------------------------------------- data
 
-def load_signal_data(broker, today):
+YAHOO_TRIES = 3          # Yahoo downloads can fail for a moment (on Nov 30, 2026: "database is locked")
+YAHOO_PAUSE = 10         # seconds between tries
+
+
+def load_signal_data(broker, today, pause=YAHOO_PAUSE):
     """Adjusted closes for the nine signal ETFs and the T-bill rate, through
-    the last finished trading day. Yahoo first; Alpaca bars plus FRED if
-    Yahoo fails."""
+    the last finished trading day. Yahoo first, up to three tries; Alpaca bars
+    plus FRED if Yahoo still fails. If both fail, the error names both causes."""
     start = (pd.Timestamp(today) - pd.DateOffset(years=3)).date()
+    yahoo_error = None
+    for attempt in range(YAHOO_TRIES):
+        if attempt:
+            time.sleep(pause)
+        try:
+            closes = s.load_prices(start=str(start))
+            tbill = s.load_tbill(closes.index, start=str(start))
+            if closes.empty or tbill.isna().iloc[-1]:
+                raise ValueError("empty or incomplete Yahoo data")
+            return closes, tbill, "yahoo"
+        except Exception as e:  # noqa: BLE001
+            yahoo_error = e
     try:
-        closes = s.load_prices(start=str(start))
-        tbill = s.load_tbill(closes.index, start=str(start))
-        if closes.empty or tbill.isna().iloc[-1]:
-            raise ValueError("empty or incomplete Yahoo data")
-        return closes, tbill, "yahoo"
-    except Exception as yahoo_error:  # noqa: BLE001
         closes = broker.daily_closes(s.TICKERS, start, end=today)
         closes = closes[closes.index.date < today].dropna()
         tbill = fred_tbill(closes.index, start)
-        return closes, tbill, f"alpaca+fred (Yahoo failed: {str(yahoo_error)[:80]})"
+    except Exception as backup_error:  # noqa: BLE001
+        raise RuntimeError(f"Yahoo failed {YAHOO_TRIES} times ({str(yahoo_error)[:80]}); "
+                           f"Alpaca backup also failed ({str(backup_error)[:150]})") from backup_error
+    return closes, tbill, f"alpaca+fred (Yahoo failed: {str(yahoo_error)[:80]})"
 
 
 def fred_tbill(index, start):

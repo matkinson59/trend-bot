@@ -392,3 +392,50 @@ def test_order_check_reports_a_refused_limit_order(tmp_path):
     broker = SimBroker(100_000, FUND_PRICES, [date(2026, 11, 24)], reject_limit=True)
     out = bot.check_orders(broker, log_dir=tmp_path, now=at("2026-11-24", 11, 0), pause=0)
     assert out["tests"][0]["accepted"] is False and "422" in out["tests"][0]["error"]
+
+
+# --- Nov 30, 2026 go-live failure: a Yahoo glitch, then a refused Alpaca backup ---
+
+def test_yahoo_is_retried_before_the_backup(monkeypatch):
+    calls = {"n": 0}
+    closes = make_data(end="2026-11-27", n=300)[0]
+
+    def flaky(start):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ValueError("database is locked")
+        return closes
+
+    monkeypatch.setattr(s, "load_prices", flaky)
+    monkeypatch.setattr(s, "load_tbill", lambda index, start: pd.Series(0.04, index=index))
+    out, tbill, source = bot.load_signal_data(None, date(2026, 11, 30), pause=0)
+    assert source == "yahoo" and calls["n"] == 2 and out.equals(closes)
+
+
+def test_both_sources_failing_names_both(monkeypatch):
+    def broken(start):
+        raise ValueError("database is locked")
+
+    class NoData:
+        def daily_closes(self, *a, **k):
+            raise RuntimeError("subscription does not permit querying recent SIP data")
+
+    monkeypatch.setattr(s, "load_prices", broken)
+    with pytest.raises(RuntimeError) as err:
+        bot.load_signal_data(NoData(), date(2026, 11, 30), pause=0)
+    assert "database is locked" in str(err.value) and "recent SIP data" in str(err.value)
+
+
+def test_alpaca_backup_stops_before_the_last_15_minutes(monkeypatch):
+    sent = {}
+    broker = AlpacaBroker("key", "secret")
+
+    def fake_request(method, url, params=None, **kw):
+        sent.update(params)
+        return {"bars": {"SPY": [{"t": "2026-11-27T05:00:00Z", "c": 100.0}]}}
+
+    monkeypatch.setattr(broker, "_request", fake_request)
+    broker.daily_closes(["SPY"], date(2026, 1, 2), end=pd.Timestamp.now(tz=NY).date())
+    assert pd.Timestamp(sent["end"]) <= pd.Timestamp.now(tz="UTC") - pd.Timedelta(minutes=15)
+    broker.daily_closes(["SPY"], date(2026, 1, 2), end=date(2026, 11, 20))
+    assert pd.Timestamp(sent["end"]) == pd.Timestamp("2026-11-21T05:00:00Z")

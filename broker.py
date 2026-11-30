@@ -107,12 +107,17 @@ class AlpacaBroker:
 
     def daily_closes(self, symbols, start, end):
         """Dividend- and split-adjusted daily closes from Alpaca (fallback data source).
-        `end` should be today's date: the free data plan refuses full-market (SIP)
-        data from the last 15 minutes, and the bot only uses finished days."""
+        The free data plan refuses full-market (SIP) data from the last 15 minutes,
+        and a plain date as `end` reaches into them (that refusal stopped the
+        Nov 30, 2026 run), so the request stops 20 minutes before now. The bot
+        only uses finished days anyway."""
+        cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(minutes=20)
+        day_end = pd.Timestamp(str(end)).tz_localize("America/New_York").tz_convert("UTC") + pd.Timedelta(days=1)
+        end_at = min(day_end, cutoff).strftime("%Y-%m-%dT%H:%M:%SZ")
         out, token = {}, None
         while True:
             params = {"symbols": ",".join(symbols), "timeframe": "1Day", "start": str(start),
-                      "end": str(end), "adjustment": "all", "feed": "sip", "limit": 10000}
+                      "end": end_at, "adjustment": "all", "feed": "sip", "limit": 10000}
             if token:
                 params["page_token"] = token
             page = self._request("GET", f"{DATA_URL}/v2/stocks/bars", params=params)
