@@ -1,0 +1,3 @@
+date,run_time,error
+2026-11-30,11:22,"RuntimeError: Alpaca GET https://data.alpaca.markets/v2/stocks/bars failed (403): {""message"":""subscription does not permit querying recent SIP data""}
+"
