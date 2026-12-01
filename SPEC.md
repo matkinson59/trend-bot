@@ -577,3 +577,25 @@ What the numbers say:
 2. **Version 7's evidence is about as strong as version 2's, and no stronger.** Its deflated Sharpe ratio (0.901) is almost the same as version 2's (0.899 counting 18 trials), so it does not clear a bar that version 2 itself no longer clears. It was also designed after seeing round 1, which makes its number weaker evidence than version 2's.
 3. **Its worst stretch was long.** From the January 2018 peak to the March 2020 low, version 7 fell 26.3%, more than two years below its high. It lost money in 2008, 2015, 2018, 2020 and 2022 (between -6.3% and -13.1% in each).
 4. **Reference only, not eligible:** B5 with no floor, sized so no more than 1 path in 10 falls 30%, uses 1.2x and returned 6.6% a year with a -20.2% worst drop, but 7.8% of ten-year paths fell 30% or more, so its ceiling is not firm.
+
+## Version 8: the bot 2 mix, scaled to use its idle cash (registered Dec 1, 2026)
+
+Registered before any test, as trial 19. Miles approved it on Dec 1, 2026 after the improvement sweep ([results/v8_evidence.md](results/v8_evidence.md) and the "Version 2: improvement sweep" doc). It was chosen after seeing that bot 2's mix, with no leverage, earned more than version 2 (5.8% against 4.9% a year) while holding 29% cash on average and running below version 2's own 10% volatility target. So a pass is weaker evidence than version 2's original pass.
+
+Every setting is copied from version 2 or bot 2's B5. Nothing new is tuned.
+
+1. **Mix.** Bot 2's B5 held weights, exactly as `bot2_backtest.run_bases` builds them: a third each of version 2's weights (set weekly), B2's trend-timed S&P 500 (weekly) and B3's sector momentum (monthly). At each close t, call m_t the row the mix would hold from the next open.
+2. **Scale.** At each close, Σ_t is the 126-day covariance of daily close-to-close returns of every ETF in the mix, times 252, as version 2 computes it. σ_t = √(m_t' Σ_t m_t). The factor is k_t = min(10% / σ_t, 1 / total of m_t), and the target is k_t × m_t. If the mix holds nothing, the target is all cash. No cap per ETF beyond the sleeves' own; never more than 100% invested; no borrowing and no shorting.
+3. **Trading.** At the next open on the first trading day of each week, through `backtest.simulate` with no scores: the first trade day buys everything, and after that an ETF trades when its weight has drifted more than 2 points from target. 5 bp per dollar traded, T-bill interest on cash, $100,000 start.
+4. **Data and period.** As bot 2: Yahoo adjusted prices, Feb 12, 2007 to Nov 20, 2026, the same sector ETFs.
+
+**It passes only if all four hold:**
+
+- its annual return beats version 2's, computed the same way on the same dates;
+- its Sharpe ratio beats B1's 0.38;
+- its worst drawdown is smaller than B1's -26.8%;
+- its deflated Sharpe ratio is at least 0.95, counting all 19 trials.
+
+**Use.** Pass or fail, version 2 stays the trading version until the Mar 12, 2027 review. If version 8 passes, it runs as a fifth shadow (`shadow_v8`) from the next trading day. If it fails, it is recorded here and not run.
+
+**Known risks, stated before the test.** It is a bigger bet on US stocks: when the mix holds mostly SPY and US sectors, only the 10% target limits it, which can mean roughly half the account in SPY. A 19th trial lowers every version's deflated Sharpe ratio a little.
