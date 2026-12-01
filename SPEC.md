@@ -599,3 +599,22 @@ Every setting is copied from version 2 or bot 2's B5. Nothing new is tuned.
 **Use.** Pass or fail, version 2 stays the trading version until the Mar 12, 2027 review. If version 8 passes, it runs as a fifth shadow (`shadow_v8`) from the next trading day. If it fails, it is recorded here and not run.
 
 **Known risks, stated before the test.** It is a bigger bet on US stocks: when the mix holds mostly SPY and US sectors, only the 10% target limits it, which can mean roughly half the account in SPY. A 19th trial lowers every version's deflated Sharpe ratio a little.
+
+### Version 8 results (run Dec 1, 2026)
+
+Version 8 passed all four checks, the deflated Sharpe ratio only just. Full tables: [results/v8/summary.md](results/v8/summary.md).
+
+| Check | Result | Met |
+| --- | --- | --- |
+| Annual return beats version 2's | 6.8% vs 5.0% | yes |
+| Sharpe ratio beats B1's 0.38 | 0.55 | yes |
+| Worst drawdown smaller than B1's -26.8% | -21.1% | yes |
+| Deflated Sharpe ratio at least 0.95 (19 trials) | 0.952 | yes |
+
+What the numbers say:
+
+1. **The gain is concentrated.** From 2013 to 2019 version 8 earned 9.0% a year against version 2's 3.7%. From 2007 to 2012 it trailed (4.7% against 5.8%), and from 2020 to 2026 it was slightly ahead (6.2% against 5.4%). This is the US-stock bet named before the test.
+2. **It takes more risk for the extra return.** Volatility 10.1% against 8.1%, worst drop -21.1% against -15.5%.
+3. **The evidence is borderline.** 0.952 clears the 0.95 bar by 0.002, and the design was chosen after seeing the mix's result.
+
+As registered, version 8 now runs as a fifth shadow (`shadow_v8`). Version 2 stays the trading version until the Mar 12, 2027 review.
