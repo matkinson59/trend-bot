@@ -65,14 +65,15 @@ def _drop_unfinished_days(data):
     return data[keep]
 
 
-def load_prices(start="2006-01-01", end=None, tickers=TICKERS):
+def load_prices(start="2006-01-01", end=None, tickers=TICKERS, threads=True):
     """Daily closing prices adjusted for splits and dividends, one column per ETF.
 
     Only dates where every ETF has a price are kept, so the table starts
-    when the youngest fund (DBC) began trading.
+    when the youngest fund (DBC) began trading. threads=False downloads one
+    fund at a time, which avoids yfinance's "database is locked" cache error.
     """
     raw = yf.download(list(tickers), start=start, end=end,
-                      auto_adjust=True, progress=False)
+                      auto_adjust=True, progress=False, threads=threads)
     prices = raw["Close"][list(tickers)]
     prices = _drop_unfinished_days(prices)
     return prices.dropna()

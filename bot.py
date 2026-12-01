@@ -58,14 +58,16 @@ YAHOO_PAUSE = 10         # seconds between tries
 def load_signal_data(broker, today, pause=YAHOO_PAUSE):
     """Adjusted closes for the nine signal ETFs and the T-bill rate, through
     the last finished trading day. Yahoo first, up to three tries; Alpaca bars
-    plus FRED if Yahoo still fails. If both fail, the error names both causes."""
+    plus FRED if Yahoo still fails. If both fail, the error names both causes.
+    Retries download one fund at a time: the Nov 30 failure was yfinance's cache
+    database locking while several downloads ran at once."""
     start = (pd.Timestamp(today) - pd.DateOffset(years=3)).date()
     yahoo_error = None
     for attempt in range(YAHOO_TRIES):
         if attempt:
             time.sleep(pause)
         try:
-            closes = s.load_prices(start=str(start))
+            closes = s.load_prices(start=str(start), threads=attempt == 0)
             tbill = s.load_tbill(closes.index, start=str(start))
             if closes.empty or tbill.isna().iloc[-1]:
                 raise ValueError("empty or incomplete Yahoo data")
@@ -444,12 +446,31 @@ def execute(broker, dollars, targets, positions, equity, week, timeout):
 
 # ---------------------------------------------------------------- one run
 
+FINISHED = ("traded", "no-trade day", "error: error during trading")
+
+
+def finished_today(book, today):
+    """Today's row if an earlier run already finished the day (it traded, had
+    nothing to trade, or hit an error while orders were out). A second run, from
+    the Run workflow button or a backup schedule, then changes nothing. Runs that
+    crashed, were blocked or found the market closed can be run again."""
+    if book.daily.empty:
+        return None
+    rows = book.daily[book.daily["date"].astype(str) == str(today)]
+    if rows.empty or not str(rows["status"].iloc[-1]).startswith(FINISHED):
+        return None
+    return rows.iloc[-1].to_dict()
+
+
 def run(broker, trading_enabled, log_dir="log", now=None, data=None, dividend_fn=None,
         opens_fn=None, timeout=PHASE_TIMEOUT, shadow_fn=None):
     now = pd.Timestamp(now or pd.Timestamp.now(tz=NY)).tz_convert(NY)
     today = now.date()
     week = week_id(today)
     book = LogBook(log_dir)
+    done = finished_today(book, today)
+    if done is not None:
+        return done
     st = book.state
     st.setdefault("last_scores", {})
     if trading_enabled and "live_since" not in st:
@@ -672,7 +693,7 @@ def record_crash(error, trading_enabled, log_dir="log", now=None):
     A row already written today (say, by an earlier run that traded) is kept."""
     now = pd.Timestamp(now or pd.Timestamp.now(tz=NY)).tz_convert(NY)
     day = str(now.date())
-    message = f"{type(error).__name__}: {str(error)[:300]}"
+    message = " ".join(f"{type(error).__name__}: {str(error)[:300]}".split())  # one line, so the CSV row stays whole
     book = LogBook(log_dir)
     book.append(LogBook.ERRORS, [{"date": day, "run_time": now.strftime("%H:%M"), "error": message}])
     if book.daily.empty or day not in set(book.daily["date"]):

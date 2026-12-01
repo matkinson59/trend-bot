@@ -150,8 +150,9 @@ def test_rerun_same_day_keeps_one_row_and_counts_income_once(tmp_path):
     second = go(broker, tmp_path, "2026-12-15", data2, dividend_fn=div)
     daily = pd.read_csv(tmp_path / "daily.csv")
     assert (daily["date"] == "2026-12-15").sum() == 1
-    assert first["income_today"] > 0 and second["income_today"] == 0
-    assert np.isclose(second["income_total"], first["income_total"])
+    assert first["income_today"] > 0
+    assert np.isclose(second["income_total"], first["income_total"])     # the second run returned the first row
+    assert np.isclose(json.loads((tmp_path / "state.json").read_text())["income_total"], first["income_total"])
 
 
 def test_whole_shares_when_a_fund_is_not_fractionable(tmp_path):
@@ -400,8 +401,9 @@ def test_yahoo_is_retried_before_the_backup(monkeypatch):
     calls = {"n": 0}
     closes = make_data(end="2026-11-27", n=300)[0]
 
-    def flaky(start):
+    def flaky(start, threads=True):
         calls["n"] += 1
+        calls["threads"] = threads
         if calls["n"] == 1:
             raise ValueError("database is locked")
         return closes
@@ -410,10 +412,11 @@ def test_yahoo_is_retried_before_the_backup(monkeypatch):
     monkeypatch.setattr(s, "load_tbill", lambda index, start: pd.Series(0.04, index=index))
     out, tbill, source = bot.load_signal_data(None, date(2026, 11, 30), pause=0)
     assert source == "yahoo" and calls["n"] == 2 and out.equals(closes)
+    assert calls["threads"] is False      # the retry downloads one fund at a time
 
 
 def test_both_sources_failing_names_both(monkeypatch):
-    def broken(start):
+    def broken(start, threads=True):
         raise ValueError("database is locked")
 
     class NoData:
@@ -439,3 +442,25 @@ def test_alpaca_backup_stops_before_the_last_15_minutes(monkeypatch):
     assert pd.Timestamp(sent["end"]) <= pd.Timestamp.now(tz="UTC") - pd.Timedelta(minutes=15)
     broker.daily_closes(["SPY"], date(2026, 1, 2), end=date(2026, 11, 20))
     assert pd.Timestamp(sent["end"]) == pd.Timestamp("2026-11-21T05:00:00Z")
+
+
+def test_crash_message_stays_on_one_line(tmp_path):
+    bot.record_crash(RuntimeError('failed (403): {"message":"no"}\n'), True, log_dir=tmp_path,
+                     now=pd.Timestamp("2026-11-30 11:22", tz=NY))
+    lines = (tmp_path / "errors.csv").read_text().strip().splitlines()
+    assert len(lines) == 2 and lines[1].endswith('{""message"":""no""}"')
+
+
+def test_second_run_after_a_finished_day_changes_nothing(tmp_path):
+    book = bot.LogBook(tmp_path)
+    book.write_day({"date": "2026-12-01", "run_time": "11:20", "status": "traded: 7 orders"})
+    book.save()
+    row = bot.run(None, True, log_dir=tmp_path, now=pd.Timestamp("2026-12-01 12:47", tz=NY))
+    assert row["status"] == "traded: 7 orders"          # broker=None: it never reached Alpaca
+    assert bot.finished_today(bot.LogBook(tmp_path), date(2026, 12, 1))["run_time"] == "11:20"
+
+
+def test_run_after_a_crash_is_allowed(tmp_path):
+    bot.record_crash(RuntimeError("Yahoo failed"), True, log_dir=tmp_path,
+                     now=pd.Timestamp("2026-12-01 11:20", tz=NY))
+    assert bot.finished_today(bot.LogBook(tmp_path), date(2026, 12, 1)) is None
