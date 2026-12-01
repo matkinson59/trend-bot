@@ -152,18 +152,36 @@ def v7_equity(start, opens, closes, rates):
     return round(b2.bt.START_VALUE * float(np.prod(1 + R)), 2)
 
 
+def v8_equity(start, opens, closes, rates):
+    """Version 8 (trial 19, registered Dec 1, 2026): the same B5 mix with no
+    leverage, scaled toward a 10% volatility target with the 126-day covariance
+    and never above 100% invested. $100,000 at `start`, through the last close."""
+    import bot2_backtest as b2
+    from backtest import first_day_of_month, first_day_of_week, simulate
+    from v8_backtest import v8_targets
+    weekly, monthly = first_day_of_week(closes.index), first_day_of_month(closes.index)
+    used = b2.b5_used([(s.target_weights_v2(closes[s.TICKERS], rates), weekly),
+                       (b2.b2_targets(closes)[0], weekly),
+                       (b2.b3_targets(closes, rates)[0], monthly)], closes.index)
+    cols = list(used.columns)
+    c_all = closes[cols].bfill()
+    targets, _ = v8_targets(b2.as_close_rows(used), c_all)
+    daily, _, _ = simulate(targets, None, opens[cols].bfill(), c_all, rates, weekly, start)
+    return round(float(daily["equity"].iloc[-1]), 2)
+
+
 def shadow_equity(since, today, tbill, bars_fn=yahoo_bars, v7_bars_fn=yahoo_v7_bars):
     """Simulated equity of each shadow version, $100,000 on the go-live date,
     run with the backtest's own simulator through the last finished close.
-    Returns ({version: equity}, date of that close). Version 7 is None when its data
-    or rules fail, so a problem there never blanks the other shadows."""
+    Returns ({version: equity}, date of that close). Versions 7 and 8 are None when
+    their data or rules fail, so a problem there never blanks the other shadows."""
     from backtest import START_VALUE, first_day_of_week, simulate
     start = pd.Timestamp(since)
     opens, closes = bars_fn((start - pd.DateOffset(years=3)).date(), today)
     keep = closes.index.date < today
     opens, closes = opens[keep], closes[keep]
     if closes.empty or closes.index[-1] < start:
-        return {**{k: START_VALUE for k in SHADOWS}, "v7": START_VALUE}, None
+        return {**{k: START_VALUE for k in SHADOWS}, "v7": START_VALUE, "v8": START_VALUE}, None
     rates = tbill.reindex(closes.index.union(tbill.index)).ffill().reindex(closes.index).bfill()
     weekly = first_day_of_week(closes.index)
     scores = s.trend_scores(closes, rates)
@@ -176,11 +194,17 @@ def shadow_equity(since, today, tbill, bars_fn=yahoo_bars, v7_bars_fn=yahoo_v7_b
         keep7 = c7.index <= closes.index[-1]
         o7, c7 = o7[keep7], c7[keep7]
         if c7.index[-1] != closes.index[-1]:
-            raise ValueError("version 7's prices end on a different day")
+            raise ValueError("the mix's prices end on a different day")
         r7 = tbill.reindex(c7.index.union(tbill.index)).ffill().reindex(c7.index).bfill()
-        out["v7"] = v7_equity(start, o7, c7, r7)
     except Exception:  # noqa: BLE001
-        out["v7"] = None
+        o7 = None
+    for name, fn in (("v7", v7_equity), ("v8", v8_equity)):
+        try:
+            if o7 is None:
+                raise ValueError("no sector data")
+            out[name] = fn(start, o7, c7, r7)
+        except Exception:  # noqa: BLE001
+            out[name] = None
     return out, closes.index[-1].date()
 
 

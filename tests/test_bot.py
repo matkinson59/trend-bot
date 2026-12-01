@@ -258,7 +258,7 @@ def test_shadows_follow_the_backtest_from_go_live():
     bars = lambda start, today: (closes * 0.999, closes)          # opens a touch below closes
     out, close_day = bot.shadow_equity("2026-12-14", date(2026, 12, 21), tbill, bars_fn=bars,
                                        v7_bars_fn=make_v7_bars)
-    assert close_day == date(2026, 12, 18) and set(out) == {"v1", "v2", "v6", "v7"}
+    assert close_day == date(2026, 12, 18) and set(out) == {"v1", "v2", "v6", "v7", "v8"}
     assert all(50_000 < v < 150_000 for v in out.values())
     from backtest import first_day_of_week, simulate
     weekly = first_day_of_week(closes.index)
@@ -267,7 +267,7 @@ def test_shadows_follow_the_backtest_from_go_live():
     assert abs(out["v2"] - expect) < 0.01
     before, none_yet = bot.shadow_equity("2026-12-21", date(2026, 12, 21), tbill, bars_fn=bars,
                                          v7_bars_fn=make_v7_bars)
-    assert none_yet is None and set(before.values()) == {100_000.0} and "v7" in before
+    assert none_yet is None and set(before.values()) == {100_000.0} and "v7" in before and "v8" in before
 
 
 def make_v7_bars(start=None, today=None, end="2026-12-18", n=900, seed=7):
@@ -299,7 +299,7 @@ def test_v7_failure_leaves_other_shadows_and_is_flagged(tmp_path):
         raise ConnectionError("no sector data")
 
     out, close_day = bot.shadow_equity("2026-12-14", date(2026, 12, 21), tbill, bars_fn=bars, v7_bars_fn=broken)
-    assert out["v7"] is None and all(out[k] is not None for k in ("v1", "v2", "v6"))
+    assert out["v7"] is None and out["v8"] is None and all(out[k] is not None for k in ("v1", "v2", "v6"))
     data = make_data()
     broker = SimBroker(100_000, FUND_PRICES, trading_days(data, [date(2026, 12, 14)]))
     row = bot.run(broker, True, log_dir=tmp_path, now=at("2026-12-14"), data=data,
@@ -464,3 +464,14 @@ def test_run_after_a_crash_is_allowed(tmp_path):
     bot.record_crash(RuntimeError("Yahoo failed"), True, log_dir=tmp_path,
                      now=pd.Timestamp("2026-12-01 11:20", tz=NY))
     assert bot.finished_today(bot.LogBook(tmp_path), date(2026, 12, 1)) is None
+
+
+def test_v8_shadow_runs_its_rules_from_go_live():
+    closes9, tbill, _ = make_data(end="2026-12-18")
+    bars = lambda start, today: (closes9 * 0.999, closes9)  # noqa: E731
+    out, _ = bot.shadow_equity("2026-12-14", date(2026, 12, 21), tbill, bars_fn=bars, v7_bars_fn=make_v7_bars)
+    o7, c7 = make_v7_bars()
+    rates = pd.Series(0.04, index=c7.index)
+    direct = bot.v8_equity(pd.Timestamp("2026-12-14"), o7, c7, rates)
+    assert out["v8"] == direct and 50_000 < direct < 150_000 and direct != 100_000.0
+    assert direct != out["v7"]
