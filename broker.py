@@ -56,7 +56,8 @@ class AlpacaBroker:
 
     def clock(self):
         c = self._get("/v2/clock")
-        return {"is_open": bool(c["is_open"]), "timestamp": pd.Timestamp(c["timestamp"])}
+        return {"is_open": bool(c["is_open"]), "timestamp": pd.Timestamp(c["timestamp"]),
+                "next_close": pd.Timestamp(c["next_close"]) if c.get("next_close") else None}
 
     def trading_days(self, start, end):
         days = self._get("/v2/calendar", start=str(start), end=str(end))

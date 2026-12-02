@@ -42,6 +42,7 @@ V7_LEVERAGE = 1.7         # version 7 (registered as bot 2's B7), at the leverag
 DRAWDOWN_FLAG = 0.10
 COST_BPS = 5
 PHASE_TIMEOUT = 180       # seconds to wait for each group of orders to fill
+LATE_MINUTES = 30         # a run this close to the close does not start trading; a later run or the next day does
 POLL = 3
 
 FUND = {t: s.LIVE_FUNDS.get(t, t) for t in s.TICKERS}      # signal ETF -> fund held
@@ -473,6 +474,26 @@ def execute(broker, dollars, targets, positions, equity, week, timeout):
 FINISHED = ("traded", "no-trade day", "error: error during trading")
 
 
+def backup_check(broker, closes, today):
+    """On days with nothing to trade, ask the backup sources (Alpaca bars and FRED)
+    for recent data and compare Alpaca's last close with Yahoo's, so a broken backup
+    shows up in the log before the day it is needed. Returns "ok" or "failed: ..."."""
+    try:
+        alt = broker.daily_closes(s.TICKERS, today - timedelta(days=14), end=today)
+        alt = alt[alt.index.date < today].dropna()
+        day = closes.index[-1]
+        if alt.empty or alt.index[-1].date() != day.date():
+            return f"failed: Alpaca's closes end {alt.index[-1].date() if len(alt) else 'empty'}, Yahoo's {day.date()}"
+        gap = float((alt.iloc[-1][s.TICKERS] / closes.loc[day, s.TICKERS] - 1).abs().max())
+        if gap > 0.005:
+            return f"failed: Alpaca and Yahoo closes differ by up to {gap:.1%}"
+        if fred_tbill(closes.index[-10:], today - timedelta(days=30)).isna().any():
+            return "failed: FRED T-bill rate missing"
+        return "ok"
+    except Exception as e:  # noqa: BLE001
+        return f"failed: {' '.join(str(e).split())[:120]}"
+
+
 def finished_today(book, today):
     """Today's row if an earlier run already finished the day (it traded, had
     nothing to trade, or hit an error while orders were out). A second run, from
@@ -510,7 +531,8 @@ def run(broker, trading_enabled, log_dir="log", now=None, data=None, dividend_fn
 
     account = broker.account()
     row.update(equity_alpaca=account["equity"], cash=account["cash"])
-    if not broker.clock()["is_open"]:
+    clock = broker.clock()
+    if not clock["is_open"]:
         is_trading_day = today in broker.trading_days(today, today)
         row["status"] = "market closed at run time" if is_trading_day else "holiday skip"
         book.write_day(row)
@@ -555,6 +577,9 @@ def run(broker, trading_enabled, log_dir="log", now=None, data=None, dividend_fn
         if already:
             problems.append(f"{len(already)} bot orders already sent this week")
             st["evaluated_week"] = week
+        close_at = clock.get("next_close")
+        if dollars and close_at is not None and close_at - now < pd.Timedelta(minutes=LATE_MINUTES):
+            problems.append(f"under {LATE_MINUTES} minutes to the close, so trading moves to the next run")
         planned = [{"date": str(today), "phase": "plan", "signal_etf": t, "symbol": FUND[t],
                     "side": "buy" if d > 0 else "sell", "planned_dollars": round(d, 2), "status": "",
                     "filled_qty": "", "filled_avg_price": "", "open_price_today": "",
@@ -588,6 +613,11 @@ def run(broker, trading_enabled, log_dir="log", now=None, data=None, dividend_fn
                  "open_price_today": opens.get(o["symbol"], ""), "dry_run": False,
                  "order_type": o.get("type", ""), "limit_price": o.get("limit_price") or ""} for o in traded])
             status = (f"error: {problems[-1]}" if problems else f"traded: {len(traded)} orders")
+
+    if status == "no-trade day" and source == "yahoo" and hasattr(broker, "daily_closes"):
+        row["backup_check"] = backup_check(broker, closes, today)
+        if row["backup_check"] != "ok":
+            flags.append("backup data check " + row["backup_check"])
 
     # after trading, re-read the account
     if traded:

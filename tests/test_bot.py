@@ -475,3 +475,44 @@ def test_v8_shadow_runs_its_rules_from_go_live():
     direct = bot.v8_equity(pd.Timestamp("2026-12-14"), o7, c7, rates)
     assert out["v8"] == direct and 50_000 < direct < 150_000 and direct != 100_000.0
     assert direct != out["v7"]
+
+
+# --- Dec 2, 2026: runs that start late, and a daily check of the backup data ---
+
+def test_run_too_close_to_the_close_leaves_the_trade_for_the_next_run(tmp_path):
+    data = make_data()
+    broker = SimBroker(100_000, FUND_PRICES, trading_days(data, [date(2026, 12, 14), date(2026, 12, 15)]))
+    real_clock = broker.clock
+    broker.clock = lambda: {**real_clock(), "next_close": at("2026-12-14", 16, 0)}
+    row = bot.run(broker, True, log_dir=tmp_path, now=at("2026-12-14", 15, 45), data=data,
+                  dividend_fn=lambda sym: pd.Series(dtype=float), opens_fn=lambda syms: {}, timeout=0,
+                  shadow_fn=lambda since, today, tbill: ({"v1": 1.0}, None))
+    assert row["status"].startswith("blocked: under 30 minutes") and broker.sent == []
+    assert json.loads((tmp_path / "state.json").read_text()).get("evaluated_week") != "2026W51"
+    broker.clock = real_clock
+    data2 = (pd.concat([data[0], data[0].iloc[[-1]].set_axis([pd.Timestamp("2026-12-14")])]),
+             pd.concat([data[1], pd.Series([0.04], index=[pd.Timestamp("2026-12-14")])]), "yahoo")
+    row2 = go(broker, tmp_path, "2026-12-15", data2)
+    assert row2["status"].startswith("traded") and "catch-up" in row2["flags"]
+
+
+def test_backup_check_compares_alpaca_with_yahoo(monkeypatch):
+    closes, tbill, _ = make_data()
+    monkeypatch.setattr(bot, "fred_tbill", lambda index, start: pd.Series(0.04, index=index))
+    today = (closes.index[-1] + pd.Timedelta(days=1)).date()
+
+    class Same:
+        def daily_closes(self, symbols, start, end):
+            return closes.iloc[-5:]
+
+    class Off(Same):
+        def daily_closes(self, symbols, start, end):
+            return closes.iloc[-5:] * 1.02
+
+    class Broken:
+        def daily_closes(self, symbols, start, end):
+            raise RuntimeError("Alpaca data request failed (403):\n recent SIP data")
+
+    assert bot.backup_check(Same(), closes, today) == "ok"
+    assert "differ by up to 2.0%" in bot.backup_check(Off(), closes, today)
+    assert bot.backup_check(Broken(), closes, today) == "failed: Alpaca data request failed (403): recent SIP data"
