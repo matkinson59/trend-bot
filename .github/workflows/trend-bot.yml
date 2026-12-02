@@ -2,13 +2,11 @@ name: trend-bot
 
 on:
   schedule:                     # New York time, so daylight saving needs no edits
-    - cron: "47 9 * * 1-5"      # main run, 9:47 a.m. ET (GitHub often starts it 1-2 hours late)
+    - cron: "47 9 * * 1-5"      # first run, 9:47 a.m. ET (GitHub often starts runs 1-2 hours late)
       timezone: "America/New_York"
-    - cron: "17 11 * * 1-5"     # backup runs: each does nothing once the day is done,
+    - cron: "17,47 10-14 * * 1-5"   # backups every 30 minutes, 10:17 a.m. to 2:47 p.m.
       timezone: "America/New_York"
-    - cron: "47 12 * * 1-5"     # and none starts trading in the last 30 minutes
-      timezone: "America/New_York"
-    - cron: "17 14 * * 1-5"
+    - cron: "17 15 * * 1-5"     # last backup, 3:17 p.m.; none starts trading in the last 30 minutes
       timezone: "America/New_York"
   workflow_dispatch:            # the "Run workflow" button, for dry runs and checks
 
