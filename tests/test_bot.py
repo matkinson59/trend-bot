@@ -516,3 +516,28 @@ def test_backup_check_compares_alpaca_with_yahoo(monkeypatch):
     assert bot.backup_check(Same(), closes, today) == "ok"
     assert "differ by up to 2.0%" in bot.backup_check(Off(), closes, today)
     assert bot.backup_check(Broken(), closes, today) == "failed: Alpaca data request failed (403): recent SIP data"
+
+
+# --- Dec 2, 2026: tell Miles (through GitHub's failure email) only when he should act ---
+
+def test_attention_speaks_up_only_when_a_person_should_act():
+    needs, msg = bot.attention(error=RuntimeError("Yahoo failed 3 times\n(database is locked)"))
+    assert needs and "Press Run workflow" in msg and "\n" not in msg
+    assert bot.attention({"status": "error: error during trading: timeout", "flags": ""})[0]
+    assert "Do not press Run" in bot.attention({"status": "error: error during trading: x", "flags": ""})[1]
+    assert bot.attention({"status": "blocked: data is from 2026-12-10, expected 2026-12-11", "flags": ""})[0]
+    assert not bot.attention({"status": "blocked: 8 bot orders already sent this week", "flags": ""})[0]
+    assert not bot.attention({"status": "blocked: under 30 minutes to the close, so trading moves to the next run",
+                              "flags": ""})[0]
+    assert bot.attention({"status": "traded: 8 orders", "flags": "not fully filled (price limit or partial fill): VOO"})[0]
+    assert bot.attention({"status": "no-trade day", "flags": "backup data check failed: 403"})[0]
+    assert not bot.attention({"status": "traded: 8 orders", "flags": "catch-up: first trading run of the week"})[0]
+    assert not bot.attention({"status": "no-trade day", "flags": ""})[0]
+
+
+def test_summary_goes_on_the_run_page(tmp_path, monkeypatch):
+    path = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(path))
+    bot.write_summary(True, "No trades: stale data.", {"status": "blocked: stale", "flags": ""})
+    text = path.read_text()
+    assert text.startswith("### Needs you") and "No trades: stale data." in text and "Flags: none" in text

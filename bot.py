@@ -755,6 +755,47 @@ def record_crash(error, trading_enabled, log_dir="log", now=None):
                         "trading_enabled": trading_enabled, "status": "error: " + message})
 
 
+RETRY = ("Press Run workflow (Actions, trend-bot) to try now; otherwise the next scheduled run, "
+         "or the next trading day, tries again on its own.")
+QUIET = ("bot orders already sent this week", "minutes to the close")
+
+
+def attention(row=None, error=None):
+    """Whether Miles should hear about this run, and what to do. A run that needs him
+    exits with code 1, which makes GitHub email the workflow's owner. Harmless blocks
+    (an earlier run already sent this week's orders, or too close to the close) stay quiet."""
+    if error is not None:
+        return True, f"The run stopped before trading ({' '.join(str(error).split())[:160]}). {RETRY}"
+    status, flags = str(row.get("status", "")), str(row.get("flags", ""))
+    if status.startswith("error"):
+        return True, (f"Something went wrong while orders were out ({status[7:160]}). Do not press Run "
+                      "workflow: it will not trade again this week. Check log/orders.csv, or ask Claude.")
+    if status.startswith("blocked"):
+        problems = status[len("blocked: "):].split("; ")
+        real = [p for p in problems if not any(q in p for q in QUIET)]
+        if real:
+            return True, "No trades: " + "; ".join(real) + ". " + RETRY
+        return False, "No trades yet: " + "; ".join(problems) + "."
+    if any(k in flags for k in ("not fully filled", "more than 1 point off target", "sent at market")):
+        return True, ("Orders went out but did not all fill as planned (see flags). No need to press Run "
+                      "workflow: next week's trade rebalances.")
+    if "backup data check failed" in flags:
+        return True, "Nothing to do today, but the backup price source failed its daily check. Ask Claude to look."
+    return False, status
+
+
+def write_summary(needs_you, message, row=None):
+    """The note on the run's page in the Actions tab (GitHub's failure email links to it)."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    lines = [f"### {'Needs you' if needs_you else 'All good'}", "", message, ""]
+    if row:
+        lines += [f"- Status: {row.get('status', '')}", f"- Flags: {row.get('flags', '') or 'none'}"]
+    with open(path, "a") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--simulate", action="store_true")
@@ -782,9 +823,13 @@ def main():
         row = run(broker, trading_enabled=enabled)
     except Exception as e:
         record_crash(e, enabled)
+        write_summary(*attention(error=e))
         raise                      # the full error still prints in the Actions log; exit code 1
     print(json.dumps({k: row[k] for k in ("date", "status", "equity_alpaca", "flags") if k in row}, default=str))
-    return 1 if str(row.get("status", "")).startswith(("blocked", "error")) else 0
+    needs_you, message = attention(row)
+    write_summary(needs_you, message, row)
+    print(message)
+    return 1 if needs_you else 0
 
 
 if __name__ == "__main__":
