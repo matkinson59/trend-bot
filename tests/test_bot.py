@@ -541,3 +541,15 @@ def test_summary_goes_on_the_run_page(tmp_path, monkeypatch):
     bot.write_summary(True, "No trades: stale data.", {"status": "blocked: stale", "flags": ""})
     text = path.read_text()
     assert text.startswith("### Needs you") and "No trades: stale data." in text and "Flags: none" in text
+
+
+def test_shadows_buy_on_a_midweek_go_live_day():
+    idx = pd.bdate_range("2026-11-23", "2026-12-11")
+    days = bot.shadow_days(idx, "2026-12-01")
+    assert days[pd.Timestamp("2026-12-01")] and days[pd.Timestamp("2026-12-07")]
+    assert not days[pd.Timestamp("2026-12-02")]
+    closes9, tbill, _ = make_data(end="2026-12-18")
+    bars = lambda start, today: (closes9 * 0.999, closes9)  # noqa: E731
+    out, _ = bot.shadow_equity("2026-12-15", date(2026, 12, 17), tbill, bars_fn=bars, v7_bars_fn=make_v7_bars)
+    cash_only = round(100_000 * (1 + 0.04 / 252) ** 2, 2)
+    assert out["v2"] != pytest.approx(cash_only, abs=0.5)   # it bought on Tuesday, not held cash until Monday

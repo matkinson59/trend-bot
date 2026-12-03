@@ -146,7 +146,7 @@ def v7_equity(start, opens, closes, rates):
                        (b2.b3_targets(closes, rates)[0], monthly)], closes.index)
     cols = list(used.columns)
     daily, _, _ = simulate(b2.as_close_rows(used), None, opens[cols].bfill(), closes[cols].bfill(),
-                           rates, weekly, start)
+                           rates, shadow_days(closes.index, start), start)
     rows = b2.base_rows(daily, rates, used)
     R, _ = b2.overlay([rows[c].values for c in ("excess", "invested", "rf", "spread")],
                       V7_LEVERAGE, floor=floor_half_cap)
@@ -167,8 +167,19 @@ def v8_equity(start, opens, closes, rates):
     cols = list(used.columns)
     c_all = closes[cols].bfill()
     targets, _ = v8_targets(b2.as_close_rows(used), c_all)
-    daily, _, _ = simulate(targets, None, opens[cols].bfill(), c_all, rates, weekly, start)
+    daily, _, _ = simulate(targets, None, opens[cols].bfill(), c_all, rates, shadow_days(closes.index, start), start)
     return round(float(daily["equity"].iloc[-1]), 2)
+
+
+def shadow_days(index, start):
+    """Trade days for a shadow: each week's first trading day, plus the go-live day
+    itself. Without the go-live day a shadow sat in cash until the next Monday,
+    because the live account went live on a Tuesday (Dec 1, 2026) after Monday's
+    run crashed, and the live bot bought that day as a catch-up."""
+    from backtest import first_day_of_week
+    days = first_day_of_week(index)
+    later = index[index >= pd.Timestamp(start)]
+    return days | (index == later[0]) if len(later) else days
 
 
 def shadow_equity(since, today, tbill, bars_fn=yahoo_bars, v7_bars_fn=yahoo_v7_bars):
@@ -176,7 +187,7 @@ def shadow_equity(since, today, tbill, bars_fn=yahoo_bars, v7_bars_fn=yahoo_v7_b
     run with the backtest's own simulator through the last finished close.
     Returns ({version: equity}, date of that close). Versions 7 and 8 are None when
     their data or rules fail, so a problem there never blanks the other shadows."""
-    from backtest import START_VALUE, first_day_of_week, simulate
+    from backtest import START_VALUE, simulate
     start = pd.Timestamp(since)
     opens, closes = bars_fn((start - pd.DateOffset(years=3)).date(), today)
     keep = closes.index.date < today
@@ -184,11 +195,11 @@ def shadow_equity(since, today, tbill, bars_fn=yahoo_bars, v7_bars_fn=yahoo_v7_b
     if closes.empty or closes.index[-1] < start:
         return {**{k: START_VALUE for k in SHADOWS}, "v7": START_VALUE, "v8": START_VALUE}, None
     rates = tbill.reindex(closes.index.union(tbill.index)).ffill().reindex(closes.index).bfill()
-    weekly = first_day_of_week(closes.index)
+    days = shadow_days(closes.index, start)
     scores = s.trend_scores(closes, rates)
     out = {}
     for name, fn in SHADOWS.items():
-        daily, _, _ = simulate(getattr(s, fn)(closes, rates), scores, opens, closes, rates, weekly, start)
+        daily, _, _ = simulate(getattr(s, fn)(closes, rates), scores, opens, closes, rates, days, start)
         out[name] = round(float(daily["equity"].iloc[-1]), 2)
     try:
         o7, c7 = v7_bars_fn((start - pd.DateOffset(years=3)).date(), today)
