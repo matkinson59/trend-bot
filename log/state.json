@@ -1,9 +1,9 @@
 {
-  "dividends_through": "2026-12-03",
+  "dividends_through": "2026-12-04",
   "evaluated_week": "2026W49",
-  "income_total": 0.17620695411894055,
-  "interest_through": "2026-12-03",
-  "last_run": "2026-12-03",
+  "income_total": 0.2643522725900014,
+  "interest_through": "2026-12-04",
+  "last_run": "2026-12-04",
   "last_scores": {
     "DBC": 0.25,
     "EEM": 0.25,
@@ -16,7 +16,7 @@
     "VNQ": 0.75
   },
   "live_since": "2026-12-01",
-  "peak": 100134.28982994429,
+  "peak": 100238.12797526276,
   "start_date": "2026-12-01",
   "start_equity": 99991.28,
   "traded_total": 99472.75401966671
