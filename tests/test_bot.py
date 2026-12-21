@@ -553,3 +553,41 @@ def test_shadows_buy_on_a_midweek_go_live_day():
     out, _ = bot.shadow_equity("2026-12-15", date(2026, 12, 17), tbill, bars_fn=bars, v7_bars_fn=make_v7_bars)
     cash_only = round(100_000 * (1 + 0.04 / 252) ** 2, 2)
     assert out["v2"] != pytest.approx(cash_only, abs=0.5)   # it bought on Tuesday, not held cash until Monday
+
+
+# --- Dec 21, 2026: no false alarms from the drift band or from backup runs ---
+
+def test_off_target_ignores_funds_left_inside_the_drift_band():
+    # Dec 21 trade: EFA, EEM and IEF were not traded (score unchanged, drift under 2 points)
+    targets = pd.Series(0.0, index=s.TICKERS)
+    targets[["SPY", "EFA", "EEM", "TLT"]] = 0.098934
+    targets[["VNQ"]] = 0.208527
+    targets[["IEF", "DBC"]] = 0.197868
+    current = targets.copy()
+    current[["SPY", "EFA", "EEM", "IEF", "DBC"]] = [0.091329, 0.111567, 0.111426, 0.181925, 0.191088]
+    traded = {"SPY", "VNQ", "TLT", "TIP", "DBC"}
+    assert bot.off_target(current, targets, traded) == []
+    current["SPY"] = 0.08                            # a traded fund that missed by 1.9 points still counts
+    current["EFA"] = 0.125                           # an untraded fund past the 2-point band still counts
+    assert bot.off_target(current, targets, traded) == ["SPY -1.9%", "EFA +2.6%"]
+
+
+def test_backup_run_after_a_finished_day_exits_quietly(tmp_path, monkeypatch):
+    book = bot.LogBook(tmp_path)
+    book.write_day({"date": "2026-12-21", "run_time": "09:47", "status": "traded: 7 orders",
+                    "flags": "more than 1 point off target after trading: SPY -1.9%"})
+    book.save()
+    row = bot.run(None, True, log_dir=tmp_path, now=pd.Timestamp("2026-12-21 10:17", tz=NY))
+    assert row["repeat"] and bot.attention(row)[0]          # the first run's row would have alerted
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(sys, "argv", ["bot.py"])
+    monkeypatch.setattr(bot, "AlpacaBroker", lambda *a: None)
+    monkeypatch.setattr(bot, "run", lambda broker, trading_enabled: row)
+    assert bot.main() == 0                                   # but the backup run stays quiet
+    assert summary.read_text().startswith("### All good") and "changed nothing" in summary.read_text()
+
+
+def test_off_target_message_says_the_orders_filled():
+    needs, msg = bot.attention({"status": "traded: 7 orders", "flags": "more than 1 point off target after trading: SPY -1.9%"})
+    assert needs and msg.startswith("Orders filled")

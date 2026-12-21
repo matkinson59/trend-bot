@@ -505,6 +505,18 @@ def backup_check(broker, closes, today):
         return f"failed: {' '.join(str(e).split())[:120]}"
 
 
+def off_target(current, targets, traded_etfs):
+    """Funds that ended a trade day away from target. A fund the bot traded should land
+    within 1 point. A fund it left alone was inside the 2-point drift band on purpose
+    (score unchanged, small drift), so it only counts once it is past that band."""
+    out = []
+    for t in s.TICKERS:
+        gap = current[t] - targets[t]
+        if abs(gap) > (0.01 if t in traded_etfs else BUFFER):
+            out.append(f"{t} {gap:+.1%}")
+    return out
+
+
 def finished_today(book, today):
     """Today's row if an earlier run already finished the day (it traded, had
     nothing to trade, or hit an error while orders were out). A second run, from
@@ -526,7 +538,7 @@ def run(broker, trading_enabled, log_dir="log", now=None, data=None, dividend_fn
     book = LogBook(log_dir)
     done = finished_today(book, today)
     if done is not None:
-        return done
+        return {**done, "repeat": True}     # main() stays quiet: the first run already reported
     st = book.state
     st.setdefault("last_scores", {})
     if trading_enabled and "live_since" not in st:
@@ -576,7 +588,7 @@ def run(broker, trading_enabled, log_dir="log", now=None, data=None, dividend_fn
         book.append(LogBook.INCOME, income_rows)
 
     status = "no-trade day"
-    traded = []
+    traded, dollars = [], {}
     if st.get("evaluated_week") != week:
         first_day_of_week = min(d for d in days if week_id(d) == week)
         if today != first_day_of_week:
@@ -635,7 +647,7 @@ def run(broker, trading_enabled, log_dir="log", now=None, data=None, dividend_fn
         account, positions = broker.account(), broker.positions()
         equity = account["equity"]
         current = pd.Series({t: positions.get(FUND[t], {}).get("market_value", 0.0) / equity for t in s.TICKERS})
-        off = [f"{t} {current[t] - targets[t]:+.1%}" for t in s.TICKERS if abs(current[t] - targets[t]) > 0.01]
+        off = off_target(current, targets, set(dollars))
         if off:
             flags.append("more than 1 point off target after trading: " + ", ".join(off))
 
@@ -787,9 +799,12 @@ def attention(row=None, error=None):
         if real:
             return True, "No trades: " + "; ".join(real) + ". " + RETRY
         return False, "No trades yet: " + "; ".join(problems) + "."
-    if any(k in flags for k in ("not fully filled", "more than 1 point off target", "sent at market")):
+    if any(k in flags for k in ("not fully filled", "sent at market")):
         return True, ("Orders went out but did not all fill as planned (see flags). No need to press Run "
                       "workflow: next week's trade rebalances.")
+    if "more than 1 point off target" in flags:
+        return True, ("Orders filled, but a fund ended further from its target than expected (see flags). "
+                      "No need to press Run workflow: next week's trade rebalances. Ask Claude to look.")
     if "backup data check failed" in flags:
         return True, "Nothing to do today, but the backup price source failed its daily check. Ask Claude to look."
     return False, status
@@ -837,6 +852,12 @@ def main():
         write_summary(*attention(error=e))
         raise                      # the full error still prints in the Actions log; exit code 1
     print(json.dumps({k: row[k] for k in ("date", "status", "equity_alpaca", "flags") if k in row}, default=str))
+    if row.get("repeat"):
+        message = (f"Today's {row.get('run_time', '')} run already finished ({row.get('status', '')}). "
+                   "This run changed nothing.")
+        write_summary(False, message, row)
+        print(message)
+        return 0
     needs_you, message = attention(row)
     write_summary(needs_you, message, row)
     print(message)
