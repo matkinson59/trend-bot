@@ -591,3 +591,29 @@ def test_backup_run_after_a_finished_day_exits_quietly(tmp_path, monkeypatch):
 def test_off_target_message_says_the_orders_filled():
     needs, msg = bot.attention({"status": "traded: 7 orders", "flags": "more than 1 point off target after trading: SPY -1.9%"})
     assert needs and msg.startswith("Orders filled")
+
+
+# --- Dec 23, 2026: Yahoo a day behind counts as a Yahoo failure ---
+
+def test_yahoo_a_day_behind_falls_back_to_alpaca(monkeypatch):
+    late = make_data(end="2026-12-21", n=300)[0]
+    current = make_data(end="2026-12-22", n=300)[0]
+    calls = {"n": 0}
+
+    def yahoo(start, threads=True):
+        calls["n"] += 1
+        return late
+
+    class Alpaca:
+        def daily_closes(self, symbols, start, end):
+            return current
+
+    monkeypatch.setattr(s, "load_prices", yahoo)
+    monkeypatch.setattr(s, "load_tbill", lambda index, start: pd.Series(0.04, index=index))
+    monkeypatch.setattr(bot, "fred_tbill", lambda index, start: pd.Series(0.04, index=index))
+    out, tbill, source = bot.load_signal_data(Alpaca(), date(2026, 12, 23), pause=0, last_day=date(2026, 12, 22))
+    assert calls["n"] == bot.YAHOO_TRIES                       # Yahoo got its retries first
+    assert source.startswith("alpaca+fred") and "before 2026-12-22" in source
+    assert out.index[-1].date() == date(2026, 12, 22)
+    # without a last_day (old behavior) the late data was accepted
+    assert bot.load_signal_data(Alpaca(), date(2026, 12, 23), pause=0)[2] == "yahoo"

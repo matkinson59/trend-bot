@@ -56,12 +56,14 @@ YAHOO_TRIES = 3          # Yahoo downloads can fail for a moment (on Nov 30, 202
 YAHOO_PAUSE = 10         # seconds between tries
 
 
-def load_signal_data(broker, today, pause=YAHOO_PAUSE):
+def load_signal_data(broker, today, pause=YAHOO_PAUSE, last_day=None):
     """Adjusted closes for the nine signal ETFs and the T-bill rate, through
     the last finished trading day. Yahoo first, up to three tries; Alpaca bars
     plus FRED if Yahoo still fails. If both fail, the error names both causes.
     Retries download one fund at a time: the Nov 30 failure was yfinance's cache
-    database locking while several downloads ran at once."""
+    database locking while several downloads ran at once. Yahoo data that stops
+    before `last_day` counts as a failure too: on Dec 23 Yahoo was a day behind
+    at 9:47, and on a Monday that would have held up the week's trade."""
     start = (pd.Timestamp(today) - pd.DateOffset(years=3)).date()
     yahoo_error = None
     for attempt in range(YAHOO_TRIES):
@@ -72,6 +74,8 @@ def load_signal_data(broker, today, pause=YAHOO_PAUSE):
             tbill = s.load_tbill(closes.index, start=str(start))
             if closes.empty or tbill.isna().iloc[-1]:
                 raise ValueError("empty or incomplete Yahoo data")
+            if last_day is not None and closes.index[-1].date() < last_day:
+                raise ValueError(f"Yahoo data ends {closes.index[-1].date()}, before {last_day}")
             return closes, tbill, "yahoo"
         except Exception as e:  # noqa: BLE001
             yahoo_error = e
@@ -564,7 +568,7 @@ def run(broker, trading_enabled, log_dir="log", now=None, data=None, dividend_fn
 
     days = broker.trading_days(today - timedelta(days=20), today)
     prev_day = max(d for d in days if d < today)
-    closes, tbill, source = data if data is not None else load_signal_data(broker, today)
+    closes, tbill, source = data if data is not None else load_signal_data(broker, today, last_day=prev_day)
     if source != "yahoo":
         flags.append("fallback data source")
     data_date = closes.index[-1].date()
