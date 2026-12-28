@@ -1,16 +1,16 @@
 {
-  "dividends_through": "2026-12-24",
-  "evaluated_week": "2026W52",
-  "income_total": 1.5477954121570738,
-  "interest_through": "2026-12-24",
-  "last_run": "2026-12-24",
+  "dividends_through": "2026-12-28",
+  "evaluated_week": "2026W53",
+  "income_total": 1.631582628934724,
+  "interest_through": "2026-12-28",
+  "last_run": "2026-12-28",
   "last_scores": {
     "DBC": 0.5,
-    "EEM": 0.25,
-    "EFA": 0.25,
-    "GLD": 0.0,
-    "IEF": 0.5,
-    "SPY": 0.25,
+    "EEM": 0.5,
+    "EFA": 0.5,
+    "GLD": 0.25,
+    "IEF": 0.25,
+    "SPY": 0.75,
     "TIP": 0.0,
     "TLT": 0.25,
     "VNQ": 0.75
@@ -19,5 +19,5 @@
   "peak": 100238.12797526276,
   "start_date": "2026-12-01",
   "start_equity": 99991.28,
-  "traded_total": 279794.7515885537
+  "traded_total": 329399.30685332505
 }
